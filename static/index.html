@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Voice Translator</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #f0f2f5;
+            margin: 0;
+        }
+        .card {
+            background: white;
+            padding: 40px;
+            border-radius: 20px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            text-align: center;
+            width: 350px;
+        }
+        h2 { margin-top: 0; color: #333; }
+        select {
+            padding: 10px;
+            width: 100%;
+            margin-bottom: 20px;
+            border-radius: 8px;
+            border: 1px solid #ddd;
+            font-size: 16px;
+        }
+        #recordBtn {
+            width: 100%;
+            padding: 20px;
+            font-size: 18px;
+            font-weight: bold;
+            color: white;
+            background-color: #007bff;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: 0.3s;
+            box-shadow: 0 4px 10px rgba(0,123,255,0.3);
+        }
+        #recordBtn:disabled { background-color: #ccc; cursor: not-allowed; box-shadow: none; }
+        #recordBtn:active:not(:disabled) { transform: scale(0.95); background-color: #0056b3; }
+        .recording { background-color: #dc3545 !important; animation: pulse 1.5s infinite; }
+        
+        #status { margin-top: 15px; color: #666; font-size: 14px; min-height: 20px; }
+        
+        .result-container { margin-top: 25px; text-align: left; display: none; }
+        .bubble { padding: 10px 15px; border-radius: 10px; margin-bottom: 10px; font-size: 15px; }
+        .user-bubble { background: #e9ecef; color: #333; }
+        .ai-bubble { background: #d1e7dd; color: #0f5132; border-left: 4px solid #198754; }
+        
+        @keyframes pulse { 0% {box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7);} 70% {box-shadow: 0 0 0 10px rgba(220, 53, 69, 0);} 100% {box-shadow: 0 0 0 0 rgba(220, 53, 69, 0);} }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2>🗣️ Voice Translator</h2>
+    
+    <label for="langSelect" style="display:block; text-align:left; margin-bottom:5px; font-weight:bold; color:#555;">Translate to:</label>
+    <select id="langSelect">
+        <option value="es">Spanish (Español)</option>
+        <option value="fr">French (Français)</option>
+        <option value="de">German (Deutsch)</option>
+        <option value="ja">Japanese (日本語)</option>
+        <option value="hi">Hindi (हिंदी)</option>
+        <option value="it">Italian (Italiano)</option>
+    </select>
+
+    <button id="recordBtn" disabled>Hold to Speak 🎙️</button>
+    <p id="status">Requesting Mic Access...</p>
+
+    <div id="resultArea" class="result-container">
+        <div class="bubble user-bubble">You: <span id="origText">...</span></div>
+        <div class="bubble ai-bubble">AI: <span id="transText">...</span></div>
+    </div>
+</div>
+
+<script>
+    let mediaRecorder;
+    let audioChunks = [];
+    const recordBtn = document.getElementById("recordBtn");
+    const status = document.getElementById("status");
+    const langSelect = document.getElementById("langSelect");
+
+    async function setupMic() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            
+            let options = { mimeType: 'audio/webm' };
+            if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
+                options = { mimeType: 'audio/webm;codecs=opus' };
+            }
+
+            mediaRecorder = new MediaRecorder(stream, options);
+
+            mediaRecorder.ondataavailable = event => {
+                if (event.data.size > 0) audioChunks.push(event.data);
+            };
+
+            mediaRecorder.onstop = async () => {
+                status.innerText = "Processing (Transcribing & Translating)...";
+                
+                const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                audioChunks = [];
+
+                if (audioBlob.size < 3000) {
+                    status.innerText = "❌ Recording too short. Try again.";
+                    return;
+                }
+
+                const formData = new FormData();
+                formData.append("file", audioBlob, "voice.webm");
+                formData.append("target_lang", langSelect.value);
+
+                try {
+                    // *** KEY CHANGE: Using relative path /transcribe ***
+                    const response = await fetch("/transcribe", {
+                        method: "POST",
+                        body: formData
+                    });
+                    const data = await response.json();
+
+                    if (response.status !== 200 || data.error) {
+                         // Use response status to handle server errors gracefully
+                        status.innerText = `Error: ${data.detail || data.error || "Unknown Server Error"}`;
+                        return;
+                    } 
+                    
+                    // Update UI
+                    document.getElementById("resultArea").style.display = "block";
+                    document.getElementById("origText").innerText = data.original_text;
+                    document.getElementById("transText").innerText = data.translated_text;
+                    status.innerText = "Playing Audio... 🔊";
+
+                    // Play Audio
+                    const audio = new Audio("data:audio/mp3;base64," + data.audio_base64);
+                    audio.play();
+                    
+                    audio.onended = () => status.innerText = "Done! Ready for next.";
+                    
+                } catch (err) {
+                    console.error(err);
+                    status.innerText = "Network Error. Check console.";
+                }
+            };
+
+            recordBtn.disabled = false;
+            status.innerText = "Ready";
+
+        } catch (err) {
+            console.error(err);
+            status.innerText = "❌ Mic Permission Denied";
+        }
+    }
+
+    setupMic();
+
+    // Button Logic (Hold to Record)
+    recordBtn.onmousedown = () => {
+        if (mediaRecorder.state === "inactive") {
+            audioChunks = [];
+            mediaRecorder.start();
+            recordBtn.innerText = "Listening... 🔴";
+            recordBtn.classList.add("recording");
+            status.innerText = "Recording...";
+        }
+    };
+
+    const stopRecording = () => {
+        if (mediaRecorder.state === "recording") {
+            mediaRecorder.stop();
+            recordBtn.innerText = "Hold to Speak 🎙️";
+            recordBtn.classList.remove("recording");
+        }
+    };
+
+    recordBtn.onmouseup = stopRecording;
+    recordBtn.onmouseleave = stopRecording;
+</script>
+
+</body>
+</html>
